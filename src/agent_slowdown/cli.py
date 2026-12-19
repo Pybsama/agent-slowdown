@@ -197,13 +197,19 @@ def cmd_hooks(args) -> int:
                 if cell["unknown_startup"]:
                     cost += " (+%d not timed)" % cell["unknown_startup"]
                 print("  %-28s %2d hooks, >= %d processes%s" % (label + ":", cell["hooks"], cell["processes"], cost))
+            for event, count in row["event_processes"].items():
+                if count:
+                    print("    %-26s >= %d processes" % (event + ":", count))
         if result["startup_ms"]:
             print("\nBare start-up measured here: " + ", ".join(
                 "%s %s" % (k, "?" if v is None else "%.0f ms" % v) for k, v in sorted(result["startup_ms"].items())))
             print("Agents run matching hooks in parallel, so this is CPU you pay per event, not added wait.")
         flagged = [h for h in result["hooks"] if h["findings"]]
-        if flagged:
+        if flagged or result["event_findings"]:
             print("\nWhat to fix:")
+            for item in result["event_findings"]:
+                print("  [%s %s] >= %d processes (above %d). Combine hooks into one in-process dispatcher." %
+                      (item["agent"], item["event"], item["processes"], item["threshold"]))
             for hook in flagged:
                 print("  [%s %s%s] %s" % (hook["agent"], hook["event"],
                                           " " + hook["matcher"] if hook["matcher"] else "", hook["command"][:90]))
@@ -219,7 +225,9 @@ def cmd_hooks(args) -> int:
             print("  unreadable: " + item)
     if result["unreadable"] and not result["hooks"]:
         return 3
-    return 1 if any(h["findings"] for h in result["hooks"]) or result["duplicates"] else 0
+    if result["event_findings"] or result["duplicates"] or any(h["findings"] for h in result["hooks"]):
+        return 1
+    return 0
 
 
 def cmd_doctor(args) -> int:

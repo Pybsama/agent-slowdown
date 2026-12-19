@@ -35,6 +35,7 @@ and on average 1-2 guards actually ran per event out of the dozens registered. T
 - **A script that starts more processes itself**: a dispatcher that `Popen`s each sub-hook still pays one interpreter per sub-hook.
 - **A large Python entry file**: Python caches bytecode for imported modules, never for the file you run. An 800-line entry script is compiled from source on every event. We measured about 2 ms for an 814-line file: small next to an interpreter start, but paid on every event. Keep the entry tiny and import the rest.
 - **The same command registered twice** (for example in user settings and a project settings file): it runs twice.
+- **More than five processes for one event.** The audit counts `PreToolUse` and `PostToolUse` separately for a Bash call, and counts `SessionStart` on its own. Combine busy hooks into a single in-process dispatcher.
 
 ## A tip the command does not check
 

@@ -1,8 +1,11 @@
 """Fake homes with fake hook configs. Nothing here runs a hook."""
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agent_slowdown import cli, hooks
 
@@ -52,6 +55,14 @@ class Audit(unittest.TestCase):
 
     def run_audit(self):
         return hooks.audit(self.home, self.cwd, measure=False)
+
+    def run_cli(self, *extra):
+        buf = io.StringIO()
+        with mock.patch.object(hooks.Path, "home", return_value=self.home), \
+                mock.patch.object(hooks.Path, "cwd", return_value=self.cwd), \
+                contextlib.redirect_stdout(buf):
+            code = cli.main(["hooks", "--no-time", *extra])
+        return code, buf.getvalue()
 
     def test_before_cleanup_shape_nineteen_wrapped_guards(self):
         # The shape that made a 13-session machine crawl: 19 guards per Bash call,
@@ -186,13 +197,52 @@ class Audit(unittest.TestCase):
         self.assertIsNone(hooks.interpreter("/abs/python_guard_tool"))
 
     def test_cli_exit_codes(self):
-        import os
-        from unittest import mock
         write(self.home / ".claude/settings.json", nested({"PreToolUse": [("", ['bash -c "python3 x.py"'])]}))
-        with mock.patch.object(hooks.Path, "home", return_value=self.home), \
-                mock.patch.object(hooks.Path, "cwd", return_value=self.cwd), \
-                mock.patch("sys.stdout", new_callable=lambda: open(os.devnull, "w")):
-            self.assertEqual(cli.main(["hooks", "--no-time"]), 1)
+        self.assertEqual(self.run_cli()[0], 1)
+
+    def test_single_dispatcher_per_event_is_clean(self):
+        write(self.home / ".claude/settings.json", nested({
+            "PreToolUse": [("Bash", ["python3 pre.py"])],
+            "PostToolUse": [("Bash", ["python3 post.py"])],
+            "SessionStart": [("", ["python3 start.py"])],
+        }))
+        code, out = self.run_cli("--json")
+        result = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["event_findings"], [])
+        self.assertEqual(result["summary"]["claude"]["event_processes"],
+                         {"PreToolUse": 1, "PostToolUse": 1, "SessionStart": 1})
+
+    def test_nineteen_clean_hooks_on_one_event_raise_one_finding(self):
+        guards = ["python3 g%d.py" % i for i in range(19)]
+        write(self.home / ".claude/settings.json", nested({"PreToolUse": [("Bash", guards)]}))
+        result = self.run_audit()
+        self.assertFalse(any(h["findings"] for h in result["hooks"]))
+        self.assertEqual(result["duplicates"], [])
+        self.assertEqual(result["event_findings"], [
+            {"agent": "claude", "event": "PreToolUse", "processes": 19, "threshold": 5}])
+        code, out = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("PreToolUse:", out)
+        self.assertIn("[claude PreToolUse] >= 19 processes", out)
+
+    def test_threshold_counts_processes_separately_for_matched_events(self):
+        guards = ["python3 g%d.py" % i for i in range(5)]
+        write(self.home / ".claude/settings.json", nested({
+            "PreToolUse": [("Bash", guards), ("Read", ["python3 ignore.py"])],
+            "PostToolUse": [("Bash", guards)],
+            "SessionStart": [("", guards)],
+        }))
+        before = self.run_audit()
+        self.assertEqual(before["summary"]["claude"]["tool_call"]["processes"], 10)
+        self.assertEqual(before["event_findings"], [])
+        write(self.cwd / ".claude/settings.json", nested({
+            "PostToolUse": [("Bash", ["python3 a.py && python3 b.py"])],
+            "SessionStart": [("", ["python3 c.py"])],
+        }))
+        findings = self.run_audit()["event_findings"]
+        self.assertEqual({f["event"]: f["processes"] for f in findings},
+                         {"PostToolUse": 7, "SessionStart": 6})
 
 
 if __name__ == "__main__":

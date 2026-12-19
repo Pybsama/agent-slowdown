@@ -42,6 +42,8 @@ PER_TOOL = {"PreToolUse", "PostToolUse", "BeforeTool", "AfterTool", "beforeShell
             "afterFileEdit"}
 PER_PROMPT = {"UserPromptSubmit", "BeforeAgent", "beforeSubmitPrompt"}
 PER_SESSION = {"SessionStart"}
+LIFECYCLE_EVENTS = ("PreToolUse", "PostToolUse", "SessionStart")
+EVENT_PROCESS_THRESHOLD = 5
 
 SHELLS = {"bash", "sh", "zsh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe"}
 INTERPRETERS = {"python", "python3", "python.exe", "py", "node", "node.exe", "npx", "uv", "uvx",
@@ -309,6 +311,7 @@ def audit(home: Optional[Path] = None, cwd: Optional[Path] = None, measure: bool
         else:
             row["other"] += 1
     summary = {}
+    event_findings = []
     for agent, row in per_agent.items():
         summary[agent] = {"other_events": row["other"]}
         for moment in ("tool_call", "prompt", "session"):
@@ -320,5 +323,17 @@ def audit(home: Optional[Path] = None, cwd: Optional[Path] = None, measure: bool
                 "startup_ms": round(sum(ms for ms in known if ms)) if measure else None,
                 "unknown_startup": sum(1 for ms in known if not ms),
             }
+        # Reuse the same matched hooks as the combined Bash and session counts.
+        counts = {event: 0 for event in LIFECYCLE_EVENTS}
+        for hook in row["tool_call"] + row["session"]:
+            event = hook["event"]
+            if event in counts:
+                counts[event] += hook["processes"]
+        summary[agent]["event_processes"] = counts
+        for event, count in counts.items():
+            if count > EVENT_PROCESS_THRESHOLD:
+                event_findings.append({"agent": agent, "event": event, "processes": count,
+                                       "threshold": EVENT_PROCESS_THRESHOLD})
     return {"hooks": hooks, "summary": summary, "startup_ms": starts,
-            "duplicates": duplicates(hooks), "unreadable": loaded["unreadable"]}
+            "duplicates": duplicates(hooks), "event_findings": event_findings,
+            "unreadable": loaded["unreadable"]}

@@ -30,6 +30,13 @@ class Counting(unittest.TestCase):
         self.assertEqual(hooks.processes("cat x | jq ."), 2)
         self.assertEqual(hooks.processes(""), 0)
 
+    def test_escaped_quotes_in_windows_wrappers(self):
+        with mock.patch.object(hooks.os, "name", "nt"):
+            self.assertEqual(hooks.processes(r'cmd /c "bash -c \"python x.py\""'), 3)
+            self.assertEqual(hooks.processes(r'cmd /c "bash -c \"python x.py && node y.js\""'), 4)
+            self.assertEqual(hooks.processes(r'cmd /c "echo \"x && y\"" && echo done'), 2)
+            self.assertEqual(hooks.processes(r'"C:\Program Files\python.exe" "my file.py"'), 1)
+
     def test_interpreter(self):
         self.assertEqual(hooks.interpreter("/usr/bin/python3 x.py"), "python")
         self.assertEqual(hooks.interpreter("node x.js"), "node")

@@ -147,7 +147,7 @@ def _base(word: str) -> str:
 
 
 _INTERP_NAME = re.compile(r"^(?:python(?:\d+(?:\.\d+)?)?|py|node|bun|deno|bash|zsh|sh)(?:\.exe)?$")
-_QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
+_QUOTED = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""")
 
 
 def _kind(name: str) -> Optional[str]:
@@ -162,11 +162,17 @@ def processes(command: str) -> int:
     """Lower bound of programs one run starts: one per pipeline or && segment outside
     quotes, plus every shell or interpreter inside a quoted payload such as bash -c "...".
     The shell the agent itself uses to run the line is not counted."""
-    words = _words(command)
-    if not words:
+    command = command.strip()
+    if not command:
         return 0
-    nested = sum(1 for w in words[1:] if re.search(r"\s", w)
-                 for part in re.split(r"[\s;|&]+", w) if _base(part) in SHELLS | INTERPRETERS)
+    # Non-POSIX shlex splits a wrapper at the first escaped quote. Use the
+    # same spans for nested commands and for ignoring quoted separators.
+    nested = 0
+    for match in _QUOTED.finditer(command):
+        payload = match[0][1:-1].replace(r'\"', '"')
+        if match.start() and re.search(r"\s", payload):
+            nested += sum(_base(part) in SHELLS | INTERPRETERS
+                          for part in re.split(r"[\s;|&]+", payload))
     bare = _QUOTED.sub("", command)
     segments = len(re.findall(r"\|\||&&|(?<![|&])\|(?![|&])|;", bare))
     return 1 + segments + nested
